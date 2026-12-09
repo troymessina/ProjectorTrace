@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build-and-upload:
-    runs-on: macos-26
+    runs-on: xcode-27   # macOS 27 + Xcode 27 (iOS 27 SDK required for uploads from April 2027)
     env:
       BUILD_NUMBER: ${{ github.run_number }}
 
