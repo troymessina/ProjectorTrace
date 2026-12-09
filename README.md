@@ -24,7 +24,8 @@ Needs iOS/iPadOS 16 or later. AR mode needs an ARKit-capable device (any iPhone 
 There's no Mac in this workflow. You edit Swift in VS Code (the Swift extension gives syntax highlighting), push to GitHub, and **GitHub Actions** builds the app on a macOS runner.
 
 - `project.yml` is an [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec. CI turns it into the `.xcodeproj`, so you never edit Xcode project files by hand. New `.swift` files under `ProjectorTrace/` are picked up automatically.
-- `.github/workflows/ios-build.yml` builds on every push to `main` and on pull requests. You can also run it by hand from the Actions tab.
+- `.github/workflows/ios-build.yml` is an unsigned compile check that runs on every push to `main` and on pull requests.
+- `.github/workflows/testflight.yml` makes a signed build and uploads it to TestFlight, but only for version tags (`v1.2.3`).
 
 What you can't do on Windows: run the iOS Simulator or Xcode's debugger. You test by installing the build on a real device.
 
@@ -48,13 +49,22 @@ iOS only runs signed apps. You have two options.
 
 Free signing expires after **7 days** (reinstall to renew), and you can have at most 3 sideloaded apps.
 
-### Option B: Apple Developer Program ($99/yr), signed builds from CI
-1. In the Apple Developer portal, create:
-   - an App ID, e.g. `com.yourname.projectortrace`
-   - an **Apple Distribution** certificate, exported as a `.p12` with a password
-   - an **Ad Hoc** provisioning profile for that App ID that lists your devices' UDIDs
-   You can make the certificate's signing request without a Mac using OpenSSL. See Apple's docs or any "create iOS certificate on Windows" guide.
-2. In GitHub, go to **Settings → Secrets and variables → Actions** and add:
+### Option B: TestFlight (Apple Developer Program)
+`.github/workflows/testflight.yml` signs the app and uploads it to TestFlight. **It runs only when you push a version tag**; ordinary commits don't trigger it.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+- **Version** (`CFBundleShortVersionString`) comes from the tag: `v1.2.3` → `1.2.3`.
+- **Build number** (`CFBundleVersion`) is the workflow's `github.run_number`, so it goes up on every run and each upload is unique. Re-running a failed run keeps the same number, which is fine as long as nothing was uploaded. If a run already uploaded, push a new tag instead.
+- The bundle ID, team ID, profile and signing identity are read from the secrets, so nothing is hard-coded. The `com.example...` ID in `project.yml` applies only to the unsigned build.
+
+One-time setup:
+1. In the Developer portal, create an explicit App ID, an **Apple Distribution** certificate (`.p12`), and an **App Store** provisioning profile for that App ID.
+2. In App Store Connect, create the app record (**My Apps → +**) using the same bundle ID. Also create an API key (**Users and Access → Integrations**) with the **App Manager** role.
+3. Add these GitHub repository secrets:
 
    | Secret | Value |
    |--------|-------|
@@ -62,19 +72,20 @@ Free signing expires after **7 days** (reinstall to renew), and you can have at 
    | `P12_PASSWORD` | the .p12 password |
    | `BUILD_PROVISION_PROFILE_BASE64` | `base64 -w0 profile.mobileprovision` |
    | `KEYCHAIN_PASSWORD` | any random string |
+   | `APP_STORE_CONNECT_API_KEY_BASE64` | `base64 -w0 AuthKey_XXXX.p8` |
+   | `APP_STORE_CONNECT_KEY_ID` | the key ID |
+   | `APP_STORE_CONNECT_ISSUER_ID` | the issuer ID |
 
-   | Variable | Value |
-   |----------|-------|
-   | `BUNDLE_ID` | your App ID, e.g. `com.yourname.projectortrace` |
-   | `EXPORT_METHOD` *(optional)* | `release-testing` (ad hoc, the default), `debugging`, or `app-store-connect` |
+After an upload, App Store Connect processes the build for 5–30 minutes, then it appears under **TestFlight**. Internal testers get it straight away. External testers need a one-time Beta App Review.
 
-3. Push. The workflow also uploads **ProjectorTrace-signed-ipa**. Install it with Apple Configurator, Sideloadly, or a link from a service such as Diawi. With an App Store Connect setup you can go on to TestFlight.
+**Testing AR:** ARKit world tracking doesn't run on the iOS Simulator, so CI has no UI tests for it. Test AR mode on a real iPhone/iPad through TestFlight.
 
 ## Project layout
 
 ```
 project.yml                     XcodeGen spec (targets, Info.plist keys)
-.github/workflows/ios-build.yml CI build + optional signing
+.github/workflows/ios-build.yml       CI compile check (unsigned IPA)
+.github/workflows/testflight.yml     tag-triggered TestFlight upload
 ProjectorTrace/
   App/ProjectorTraceApp.swift   entry point
   Model/TraceSession.swift      shared state (image, filter, opacity, transform, lock)
@@ -84,7 +95,7 @@ ProjectorTrace/
   Views/ControlsPanel.swift     opacity/style/flip/grid controls
   Views/CameraView.swift        AVFoundation camera preview
   Views/ARTraceView.swift       ARKit/SceneKit surface anchoring
-  Assets.xcassets               app icon (add a 1024×1024 PNG) and accent color
+  Assets.xcassets               app icon (1024×1024, no alpha) and accent color
 ```
 
 ## Ideas for later
